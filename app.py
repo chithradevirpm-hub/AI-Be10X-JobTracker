@@ -2,16 +2,30 @@ from datetime import date
 
 import streamlit as st
 
+import analyzer
 import database
 
-STAGES = ["Applied", "Interview", "Offer", "Rejected"]
+STAGES = ["Applied", "OA", "Interview", "Offer", "Rejected"]
 
-st.set_page_config(page_title="Job Application Tracker")
-st.title("Job Application Tracker")
+
+def save_application_stage(application_id: int) -> None:
+    stage = st.session_state[f"stage_{application_id}"]
+    database.update_stage(application_id, stage)
+
+
+st.set_page_config(page_title="Job Application Tracker", page_icon="💼", layout="wide")
 database.create_table()
 
-# Collect a new application in the sidebar.
+# Collect the user's skills, applications, and list filters in the sidebar.
 with st.sidebar:
+    st.header("🛠️ Your Skills")
+    user_skills = st.text_area(
+        "List your skills (comma or line separated)",
+        placeholder="Python, SQL, Docker, AWS, React, Git, REST APIs",
+        key="user_skills",
+    )
+
+    st.divider()
     st.header("Add an application")
     with st.form("application_form", clear_on_submit=True):
         company = st.text_input("Company")
@@ -21,6 +35,10 @@ with st.sidebar:
         date_applied = st.date_input("Date applied", value=date.today())
         job_link = st.text_input("Job link")
         submitted = st.form_submit_button("Add application")
+
+    st.header("Filter applications")
+    stage_filter = st.selectbox("Filter by stage", ["All", *STAGES])
+    search_query = st.text_input("Search by company or role")
 
 if submitted:
     if not company.strip() or not role.strip():
@@ -34,38 +52,95 @@ if submitted:
             date_applied,
             job_link.strip(),
         )
-        st.success("Application added.")
+        st.sidebar.success("Application added.")
 
-# Show applications and controls to update or delete each one.
-applications = database.get_all_applications()
-if applications:
-    for application in applications:
-        with st.container(border=True):
-            st.subheader(f"{application['company']} - {application['role']}")
-            st.write(
-                f"Salary: {application['salary']} | Stage: {application['stage']} "
-                f"| Applied: {application['applied_on']}"
-            )
-            if application["link"]:
-                st.link_button("Job posting", application["link"])
+application_tab, analyzer_tab = st.tabs(
+    ["📋 Application Tracker", "🔍 AI Job Analyzer"]
+)
 
-            stage_column, update_column, delete_column = st.columns([3, 1, 1])
-            with stage_column:
-                stage = st.selectbox(
-                    "Stage",
-                    STAGES,
-                    index=STAGES.index(application["stage"]),
-                    key=f"stage_{application['id']}",
+with application_tab:
+    st.title("💼 Job Application Tracker")
+
+    # Show application metrics across the full database.
+    stats = database.get_dashboard_stats()
+    metric_columns = st.columns(4)
+    metric_columns[0].metric("Total applications", stats["total_applications"])
+    metric_columns[1].metric("Interviews", stats["interviews"])
+    metric_columns[2].metric("Offers", stats["offers"])
+    metric_columns[3].metric("Response rate", f"{stats['response_rate']:.1f}%")
+
+    # Show matching applications and controls to update or delete each one.
+    applications = database.get_all_applications()
+    filtered_applications = applications
+    if stage_filter != "All":
+        filtered_applications = [
+            application
+            for application in filtered_applications
+            if application["stage"] == stage_filter
+        ]
+    if search_query.strip():
+        query = search_query.strip().casefold()
+        filtered_applications = [
+            application
+            for application in filtered_applications
+            if query in application["company"].casefold()
+            or query in application["role"].casefold()
+        ]
+
+    if filtered_applications:
+        for application in filtered_applications:
+            with st.container(border=True):
+                st.subheader(f"{application['company']} - {application['role']}")
+                st.write(
+                    f"Salary: {application['salary']} | Stage: {application['stage']} "
+                    f"| Applied: {application['applied_on']}"
                 )
-            with update_column:
-                st.write("")
-                if st.button("Update", key=f"update_{application['id']}"):
-                    database.update_stage(application["id"], stage)
-                    st.rerun()
-            with delete_column:
-                st.write("")
-                if st.button("Delete", key=f"delete_{application['id']}"):
-                    database.delete_application(application["id"])
-                    st.rerun()
-else:
-    st.info("No applications yet. Add one using the form in the sidebar.")
+                if application["link"]:
+                    st.link_button("Job posting", application["link"])
+
+                stage_column, delete_column = st.columns([3, 1])
+                with stage_column:
+                    st.selectbox(
+                        "Stage",
+                        STAGES,
+                        index=STAGES.index(application["stage"]),
+                        key=f"stage_{application['id']}",
+                        on_change=save_application_stage,
+                        args=(application["id"],),
+                    )
+                with delete_column:
+                    st.write("")
+                    if st.button("Delete", key=f"delete_{application['id']}"):
+                        database.delete_application(application["id"])
+                        st.rerun()
+    elif applications:
+        st.info("No applications match your filters.")
+    else:
+        st.info("No applications yet. Add one using the form in the sidebar.")
+
+with analyzer_tab:
+    st.title("AI Job Analyzer")
+    st.caption("Local keyword matching only; no AI or external API is used.")
+
+    with st.form("skills_analyzer_form"):
+        job_description = st.text_area("Paste the job description")
+        analyze_submitted = st.form_submit_button("Analyze skills")
+
+    if analyze_submitted:
+        if not job_description.strip():
+            st.error("Paste a job description to analyze.")
+        else:
+            analysis = analyzer.analyze_job_description(job_description, user_skills)
+            st.metric("Skill match score", f"{analysis['match_score']:.1f}%")
+            st.write(
+                "Skills found:",
+                ", ".join(analysis["required_skills"]) or "No supported skills found.",
+            )
+            st.write(
+                "Skills you have:",
+                ", ".join(analysis["matched_skills"]) or "None",
+            )
+            st.write(
+                "Skills missing:",
+                ", ".join(analysis["missing_skills"]) or "None",
+            )

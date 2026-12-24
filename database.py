@@ -17,6 +17,13 @@ class Application(TypedDict):
     link: str
 
 
+class DashboardStats(TypedDict):
+    total_applications: int
+    interviews: int
+    offers: int
+    response_rate: float
+
+
 def create_table() -> None:
     with closing(sqlite3.connect(DB_PATH)) as connection:
         with connection:
@@ -62,6 +69,30 @@ def get_all_applications() -> list[Application]:
             "FROM applications ORDER BY id DESC"
         ).fetchall()
     return [Application(**dict(row)) for row in rows]
+
+
+def get_dashboard_stats() -> DashboardStats:
+    with closing(sqlite3.connect(DB_PATH)) as connection:
+        connection.row_factory = sqlite3.Row
+        row = connection.execute(
+            """
+            SELECT
+                COUNT(*) AS total_applications,
+                COUNT(CASE WHEN stage = 'Interview' THEN 1 END) AS interviews,
+                COUNT(CASE WHEN stage = 'Offer' THEN 1 END) AS offers,
+                COUNT(CASE WHEN stage IN ('OA', 'Interview', 'Offer') THEN 1 END)
+                    AS responses
+            FROM applications
+            """
+        ).fetchone()
+
+    total = row["total_applications"]
+    return {
+        "total_applications": total,
+        "interviews": row["interviews"],
+        "offers": row["offers"],
+        "response_rate": row["responses"] / total * 100 if total else 0.0,
+    }
 
 
 def update_stage(application_id: int, stage: str) -> None:
