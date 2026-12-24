@@ -3,3 +3,4 @@
 __pycache__
 jobs.db
 .streamlit.secrets.toml
+.streamlit/secrets.toml
